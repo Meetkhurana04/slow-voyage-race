@@ -68,7 +68,7 @@ const initial: DriveState = {
   garage: { phase: 'idle', job: null, progress: 0, step: '', done: '', settling: false },
   grime: 0,
 }
-export function useDrive() {
+export function useDrive({ remember = true } = {}) {
   const canvas = useRef<HTMLCanvasElement>(null)
   const engine = useRef<RoadEngine | null>(null)
   const minimap = useCallback((node: HTMLCanvasElement | null) => {
@@ -100,6 +100,7 @@ export function useDrive() {
     settingsRef.current = next
     engine.current?.setSettings(next)
     setSettings(next)
+    if (!remember) return
     try {
       localStorage.setItem('slow-voyage-settings', JSON.stringify(next))
     } catch {}
@@ -288,13 +289,14 @@ export function useDrive() {
     let rendered = false
     let shown = ''
     setReady(false)
-    const odometer = new Odometer(storage())
+    const vault = remember ? storage() : null
+    const odometer = new Odometer(vault)
     setLifetime(odometer.shown)
     const keepOdometer = () => odometer.keep()
     window.addEventListener('pagehide', keepOdometer)
     document.addEventListener('visibilitychange', keepOdometer)
     try {
-      const instance = new RoadEngine(canvas.current, settingsRef.current)
+      const instance = new RoadEngine(canvas.current, settingsRef.current, vault)
       engine.current = instance
       if (import.meta.env.DEV) Reflect.set(window, 'voyage', instance)
       if (startingDistance.current !== null) instance.travelTo(startingDistance.current)
@@ -361,7 +363,7 @@ export function useDrive() {
       window.removeEventListener('offline', connection)
       if (toastTimer.current) clearTimeout(toastTimer.current)
     }
-  }, [announce, telemetry.set])
+  }, [announce, telemetry.set, remember])
   useEffect(() => {
     if (!ready) return
     let filling: ReturnType<typeof setTimeout> | undefined

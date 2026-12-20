@@ -13,7 +13,7 @@ export const roadLayout = {
 }
 
 export const roadWidths = ['narrow', 'normal', 'wide'] as const
-export type RoadWidth = (typeof roadWidths)[number]
+export type RoadWidth = (typeof roadWidths)[number] | 'race'
 
 export interface Roadway {
   halfWidth: number
@@ -39,6 +39,7 @@ export const roadways: Record<RoadWidth, Roadway> = {
   narrow: roadway(slimmest, 0.14, 1.5),
   normal: roadway(4, 0.14, 2),
   wide: roadway(5.5, 1.3, 2.1),
+  race: roadway(9, 1.3, 4),
 }
 
 export function guardrailAt(

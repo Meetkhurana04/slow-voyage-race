@@ -50,6 +50,48 @@ sparks and headlight beams, and quietly steps itself down before it ever stutter
 **The trailer is the game.** The launch video and stills were rendered by the game
 itself, frame by frame, with its own engine sound as the soundtrack.
 
+## Race a friend online
+
+Race mode lives on its own page, `/race`. The free drive at `/` is the original
+game, untouched: no race code runs there and the race page never saves its
+settings, so a race cannot change how free driving looks or feels.
+
+Two to four drivers race in real time on the same road. One player creates a room
+and shares the four letter code, the others join with it. Everyone picks any car
+from the Vehicle tab, the host picks the landscape and a 2, 5 or 10 km distance,
+and all cars line up side by side on the Race road, an eighteen metre wide
+circuit. After a five second countdown the first car past the FINISH gantry wins.
+Cars can bump each other.
+
+Play over the network with one command, which builds the game and serves it with
+the room server on port 3003:
+
+```sh
+bun run race
+```
+
+Friends on the same Wi-Fi open `http://<your-LAN-IP>:3003/race`. For friends elsewhere,
+expose that port with a tunnel, for example
+`cloudflared tunnel --url http://localhost:3003`, and send them the link.
+
+While developing, run the room server and the dev server side by side; Vite
+forwards `/ws` to the room server:
+
+```sh
+bun run race:server
+bun run dev
+```
+
+Race the AI pits you against one to three computer drivers, each in a different
+car from your car's performance class, at Easy, Normal or Hard. They follow,
+overtake, defend, make the odd mistake under pressure, and bump instead of
+driving through each other. A race director keeps the pack close early on and
+lets the last fifth of the race decide. `bun scripts/race-sim.ts` races them
+headless and prints places, margins, passes and contacts for tuning.
+
+`bun scripts/race-e2e.ts` opens two headless browsers, races them, and checks that
+each one sees the other, then checks that the free drive page stayed untouched.
+
 Want to run it locally or contribute? See [docs/development.md](docs/development.md).
 
 ## License

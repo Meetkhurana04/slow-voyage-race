@@ -30,6 +30,7 @@ import { GaragePanel } from './components/GaragePanel'
 import { Help } from './components/Help'
 import { IconButton } from './components/IconButton'
 import { Modal } from './components/Modal'
+import { RaceMode } from './components/RacePanel'
 import { SettingsPanel } from './components/SettingsPanel'
 import { bodyFor } from './game/car-bodies'
 import { carPictureFor, warmCarPicture } from './game/car-pictures'
@@ -56,7 +57,7 @@ const vehicleIcons: Record<Vehicle, typeof Car> = {
   supercar: Zap,
 }
 
-export function Drive() {
+export function Drive({ race = false }: { race?: boolean }) {
   const {
     canvas,
     minimap,
@@ -95,7 +96,7 @@ export function Drive() {
     leaveGarage,
     skipGarage,
     garageJob,
-  } = useDrive()
+  } = useDrive({ remember: !race })
   const garaged = state.garage.phase !== 'idle'
   const assistance = state.assistance === 'off' ? settings.autodriveMode : state.assistance
   const VehicleIcon = vehicleIcons[settings.vehicle]
@@ -426,6 +427,20 @@ export function Drive() {
           onJob={garageJob}
           onLeave={leaveGarage}
           onSkip={skipGarage}
+        />
+      )}
+      {race && (
+        <RaceMode
+          engine={engine}
+          ready={ready}
+          settings={settings}
+          apply={apply}
+          start={() => start()}
+          setHelp={setHelp}
+          chooseCar={() => {
+            setTab('vehicle')
+            setPanel(true)
+          }}
         />
       )}
       {help && <Help onClose={() => setHelp(false)} />}

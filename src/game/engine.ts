@@ -106,6 +106,7 @@ import { Precipitation } from './precipitation'
 import { ProgramKeeper } from './program-keeper'
 import { bulky, carFrame, heft, reactionLayout } from './reactions'
 import { ReflectionProbe } from './reflection-probe'
+import type { RivalCar } from './rival'
 import { roadCoordinates, roadLayout } from './road'
 import { RoadClosure } from './road-closure'
 import { SeatedDriver } from './seated'
@@ -214,6 +215,10 @@ export class RoadEngine {
   life: Life | null = null
   cast: Cast | null = null
   traffic: Traffic | null = null
+  racing = false
+  gridHold = false
+  rivals = new Map<string, RivalCar>()
+  onFrame?: (dt: number, simulated: number) => void
   contact = contactShadow()
   seated = new SeatedDriver()
   wheelShade = tyreShadow(4)
@@ -471,6 +476,7 @@ export class RoadEngine {
   }
   rest() {
     this.idle = 0
+    if (this.racing) return
     if (this.started && !this.paused && !this.photo) this.setPaused(true)
   }
   leave = () => {
@@ -580,6 +586,7 @@ export class RoadEngine {
   constructor(
     public canvas: HTMLCanvasElement,
     settings: Settings = defaults,
+    vault: Storage | null = storage(),
   ) {
     this.settings = { ...settings }
     this.world = new World(this.settings)
@@ -655,7 +662,7 @@ export class RoadEngine {
       this.audio,
       () => this.car,
       () => this.settings,
-      storage(),
+      vault,
     )
     if (!this.limited || budget.software) {
       this.bikeLooks = bikeLooks(this.workshop.grime)
@@ -1910,6 +1917,7 @@ export class RoadEngine {
     if (
       !this.paused &&
       !this.photo &&
+      !this.gridHold &&
       !document.hidden &&
       !this.workshop.session.active &&
       (!this.controlsBlocked || !this.started || this.assistance === 'full')
@@ -1958,6 +1966,8 @@ export class RoadEngine {
           if (this.neutral && this.started) input = { ...input, neutral: true }
           this.physics.update(step, input, this.settings)
           this.traffic?.collide(this.physics, bodyFootprint(this.settings))
+          for (const rival of this.rivals.values())
+            rival.collide(this.physics, bodyFootprint(this.settings))
           body.wall = this.frontier.reach(body.s)
           if (body.walled && !this.closureTold) {
             this.closureTold = true
@@ -2308,6 +2318,8 @@ export class RoadEngine {
     this.closure.update(this.physics.wall, p, time / 1000)
     this.minimap.wall = this.physics.wall
     if (this.started) this.minimap.update(p)
+    for (const rival of this.rivals.values()) rival.update(dt)
+    this.onFrame?.(dt, simulated)
     this.car.group.updateMatrixWorld()
     this.workshop.frame(this.car)
     if (!this.compiling) this.drawScene()

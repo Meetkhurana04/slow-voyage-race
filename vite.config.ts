@@ -9,6 +9,10 @@ export default defineConfig({
     port: 3002,
     strictPort: true,
     watch: { ignored: ['**/.review/**'] },
+    proxy: { '/ws': { target: 'ws://localhost:3003', ws: true } },
+  },
+  preview: {
+    proxy: { '/ws': { target: 'ws://localhost:3003', ws: true } },
   },
   build: {
     rolldownOptions: {
@@ -28,7 +32,7 @@ export default defineConfig({
         autoStaticPathsDiscovery: false,
         failOnError: true,
       },
-      pages: [{ path: '/' }],
+      pages: [{ path: '/' }, { path: '/race' }],
       router: { routeTreeFileHeader: [] },
     }),
     react(),

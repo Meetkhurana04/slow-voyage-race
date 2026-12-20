@@ -34,7 +34,9 @@
     "test:tree-flight": "bun scripts/tree-flight.ts",
     "media:video": "bun scripts/launch-video.ts",
     "media:score": "bun scripts/launch-score.ts",
-    "media:frames": "bun scripts/launch-frames.ts"
+    "media:frames": "bun scripts/launch-frames.ts",
+    "race:server": "bun server/race.ts",
+    "race": "bun run --bun vite build && bun server/race.ts"
   },
   "dependencies": {
     "@fontsource/dm-sans": "^5.3.0",
