@@ -314,6 +314,11 @@
 .race-bar button:disabled {
   opacity: 0.5;
 }
+.race-bar .race-credit {
+  padding: 0 10px;
+  color: #ffffffa8;
+  font-size: 11px;
+}
 .is-photo .race-bar {
   display: none;
 }

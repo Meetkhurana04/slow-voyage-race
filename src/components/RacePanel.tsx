@@ -1,6 +1,7 @@
 import { Bot, Car, Copy, Flag, LogOut, RotateCcw, Square, Users, X } from 'lucide-react'
 import { type RefObject, useEffect, useState } from 'react'
 import { bodyFor } from '../game/car-bodies'
+import { cityTrack } from '../game/city/city'
 import type { RoadEngine } from '../game/engine'
 import { type Difficulty, difficulties } from '../game/race-ai'
 import type { Look } from '../game/rival'
@@ -71,6 +72,7 @@ export function RaceMode({
           </>
         )}
         <a href="/">Free drive</a>
+        {race.start?.city && <small className="race-credit">© OpenStreetMap contributors</small>}
       </nav>
       <RacePanel
         race={race}
@@ -315,12 +317,23 @@ function RacePanel({
                     key={item.id}
                     type="button"
                     disabled={!race.isHost}
-                    className={race.landscape === item.id ? 'selected' : ''}
+                    className={!race.city && race.landscape === item.id ? 'selected' : ''}
                     onClick={() => race.setTrack(race.length, item.id)}
                   >
                     {item.title}
                   </button>
                 ))}
+              </div>
+              <h3>Real city</h3>
+              <div className="race-options">
+                <button
+                  type="button"
+                  disabled={!race.isHost}
+                  className={race.city === 'cyberhub' ? 'selected' : ''}
+                  onClick={() => race.setTrack(race.length, race.landscape, 'cyberhub')}
+                >
+                  Gurugram · Cyber Hub
+                </button>
               </div>
               <h3>Distance</h3>
               <div className="race-options">
@@ -329,7 +342,7 @@ function RacePanel({
                     key={length}
                     type="button"
                     disabled={!race.isHost}
-                    className={race.length === length ? 'selected' : ''}
+                    className={!race.city && race.length === length ? 'selected' : ''}
                     onClick={() => race.setTrack(length, race.landscape)}
                   >
                     {length / 1000} km
@@ -340,6 +353,7 @@ function RacePanel({
                 <button
                   type="button"
                   className="primary-button"
+                  disabled={!!race.city && !cityTrack(race.city)}
                   onClick={() => {
                     race.launch()
                     setOpen(false)

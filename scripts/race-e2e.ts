@@ -208,6 +208,92 @@ if (process.env.MODE === 'ai') {
   process.exit(Object.values(checks).every(Boolean) ? 0 : 1)
 }
 
+if (process.env.MODE === 'city') {
+  const solo = await open('Asha')
+  const stored = await saved(solo)
+  await solo.getByRole('button', { name: /Race the AI/ }).click()
+  await solo.getByRole('button', { name: '3 AI' }).click()
+  await solo.getByRole('button', { name: 'Gurugram · Cyber Hub' }).click()
+  await solo.getByRole('button', { name: 'Start the race' }).waitFor()
+  await solo.waitForFunction(
+    () => !document.querySelector<HTMLButtonElement>('.primary-button')?.disabled,
+  )
+  await solo.getByRole('button', { name: 'Start the race' }).click()
+  await solo.locator('.race-hud').waitFor()
+  const city = await solo.evaluate(() => {
+    const engine = Reflect.get(window, 'voyage')
+    return {
+      patched: Object.hasOwn(engine.world, 'road'),
+      scene: engine.scene.getObjectByName('city') !== undefined,
+      credit: document.querySelector('.race-credit')?.textContent ?? '',
+    }
+  })
+  await solo.screenshot({ path: `${out}/cyberhub-start.png` })
+  await solo.waitForFunction(() => !document.querySelector('.race-countdown'), null, {
+    timeout: 120000,
+  })
+  const before = await physics(solo)
+  await solo.keyboard.down('KeyW')
+  await solo.waitForFunction(
+    (from) => Reflect.get(window, 'voyage').physics.s > from + 200,
+    before.s,
+    { timeout: 240000 },
+  )
+  const after = await physics(solo)
+  await solo.screenshot({ path: `${out}/cyberhub-racing.png` })
+  await solo.keyboard.up('KeyW')
+  for (const [s, name] of [
+    [470, 'cyberhub-hub'],
+    [1060, 'cyberhub-cybercity'],
+  ] as const) {
+    await solo.evaluate((at) => {
+      const engine = Reflect.get(window, 'voyage')
+      engine.physics.reset(at, -3)
+      engine.physics.wall = engine.frontier.restart(at)
+      engine.view.center()
+      engine.view.snap()
+    }, s)
+    await solo.waitForTimeout(4000)
+    await solo.screenshot({ path: `${out}/${name}.png` })
+  }
+  await solo.evaluate(() => {
+    const engine = Reflect.get(window, 'voyage')
+    const start = Reflect.get(window, 'race').start
+    const near = start.s0 + start.length - 60
+    engine.physics.reset(near, 0)
+    engine.physics.wall = engine.frontier.restart(near)
+  })
+  await solo.keyboard.down('KeyW')
+  await solo.waitForFunction(
+    () => {
+      const engine = Reflect.get(window, 'voyage')
+      return (
+        Reflect.get(window, 'race').phase === 'finished' &&
+        engine.override &&
+        Math.abs(engine.physics.speed) < 0.3
+      )
+    },
+    null,
+    { timeout: 240000 },
+  )
+  await solo.keyboard.up('KeyW')
+  await solo.screenshot({ path: `${out}/cyberhub-finish.png` })
+  console.log('city', city, 'before', before, 'after', after)
+  const checks = {
+    realRoad: city.patched,
+    cityBuilt: city.scene,
+    credited: city.credit.includes('OpenStreetMap'),
+    aiShown: after.rivals.length === 3,
+    aiDrives: after.rivals.every((rival, index) => rival.s - (before.rivals[index]?.s ?? 0) > 60),
+    iDrive: after.s - before.s > 200,
+    finished: true,
+    freeDriveUntouched: await freeDriveUntouched(solo, stored),
+  }
+  console.log(checks)
+  await browser.close()
+  process.exit(Object.values(checks).every(Boolean) ? 0 : 1)
+}
+
 const [host, guest] = await Promise.all([open('Asha'), open('Ben')])
 const stored = await saved(host)
 await host.getByRole('button', { name: 'Create a room' }).click()

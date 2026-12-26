@@ -1,5 +1,15 @@
 import { useEffect, useReducer, useRef } from 'react'
 import { bodyFootprint } from './game/car-bodies'
+import {
+  type CityId,
+  cityCourse,
+  cityIds,
+  citySeed,
+  cityTrack,
+  enterCity,
+  loadCity,
+} from './game/city/city'
+import { buildCity } from './game/city/city-scene'
 import type { RoadEngine } from './game/engine'
 import { landscapeIds } from './game/landscapes'
 import { minimapLayout } from './game/minimap'
@@ -47,6 +57,7 @@ interface Start {
   s0: number
   length: number
   grid: string[]
+  city: CityId | null
 }
 
 export const raceLengths = [2000, 5000, 10000] as const
@@ -67,6 +78,8 @@ function serverUrl() {
   if (given) return given
   return `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`
 }
+
+const cityOf = (value: unknown) => (cityIds.includes(value as CityId) ? (value as CityId) : null)
 
 const number = (value: unknown, fallback: number) =>
   typeof value === 'number' && Number.isFinite(value) ? value : fallback
@@ -89,6 +102,8 @@ export class RaceClient {
   clock = 0
   length: number = raceLengths[0]
   landscape: Settings['landscape'] = 'highlands'
+  city: CityId | null = null
+  private town: { id: CityId; leave: () => void; scene: ReturnType<typeof buildCity> } | null = null
   lastPose = 0
   gantries: { dispose(): void }[] = []
   bots: Bot[] = []
@@ -261,26 +276,45 @@ export class RaceClient {
     this.onChange()
   }
 
-  setTrack(length: number, landscape: Settings['landscape']) {
+  setTrack(length: number, landscape: Settings['landscape'], city: CityId | null = null) {
     this.length = length
     this.landscape = landscape
-    if (this.isHost) this.send({ t: 'track', length, landscape })
+    this.city = city
+    if (city) loadCity(city).then(() => this.onChange())
+    if (this.isHost) this.send({ t: 'track', length, landscape, city })
     this.onChange()
+  }
+
+  private enterTown(engine: RoadEngine, id: CityId | null) {
+    if (this.town?.id === id) return
+    this.town?.leave()
+    this.town?.scene.dispose()
+    this.town = null
+    const track = id && cityTrack(id)
+    if (!id || !track) return
+    const leave = enterCity(engine.world, track)
+    const scene = buildCity(engine.world, track)
+    engine.scene.add(scene.group)
+    this.town = { id, leave, scene }
   }
 
   launch() {
     if (!this.isHost) return
     const settings = this.settings()
+    const track = this.city && cityTrack(this.city)
+    if (this.city && !track) return
+    const course = track ? cityCourse(track) : { s0: 200, length: this.length }
     const start: Start = {
-      seed: (Math.random() * 2 ** 31) | 0,
-      landscape: this.landscape,
+      seed: track ? citySeed : (Math.random() * 2 ** 31) | 0,
+      landscape: track ? 'highlands' : this.landscape,
       season: settings.season,
       daylight: settings.daylight === 'cycle' ? 'day' : settings.daylight,
       weather: settings.weather,
       roadMode: 'winding',
-      s0: 200,
-      length: this.length,
+      s0: course.s0,
+      length: course.length,
       grid: [...this.racers.keys()],
+      city: this.city,
     }
     this.send({ t: 'start', ...start })
     this.go(start)
@@ -289,8 +323,13 @@ export class RaceClient {
   private go(start: Start) {
     const engine = this.engine()
     if (!engine) return
+    if (start.city && !cityTrack(start.city)) {
+      loadCity(start.city).then(() => this.go(start))
+      return
+    }
     this.clearTrack()
     this.start = start
+    this.enterTown(engine, start.city)
     this.apply({
       seed: start.seed,
       landscape: start.landscape,
@@ -300,6 +339,7 @@ export class RaceClient {
       roadMode: start.roadMode,
       roadWidth: 'race',
       traffic: 'off',
+      ...(start.city ? { life: 'none' as const } : {}),
     })
     this.begin()
     engine.setAssistance('off')
@@ -372,7 +412,8 @@ export class RaceClient {
         const id = String(message.id)
         this.racers.set(id, { id, name: String(message.name), look: null, s: 0, time: null })
         this.hello()
-        if (this.isHost) this.send({ t: 'track', length: this.length, landscape: this.landscape })
+        if (this.isHost)
+          this.send({ t: 'track', length: this.length, landscape: this.landscape, city: this.city })
         break
       }
       case 'gone': {
@@ -403,6 +444,8 @@ export class RaceClient {
         this.length = number(message.length, this.length)
         if (landscapeIds.includes(message.landscape as Settings['landscape']))
           this.landscape = message.landscape as Settings['landscape']
+        this.city = cityOf(message.city)
+        if (this.city) loadCity(this.city).then(() => this.onChange())
         break
       case 'start': {
         if (from !== this.host) return
@@ -425,6 +468,7 @@ export class RaceClient {
           s0: number(message.s0, 200),
           length: Math.min(50000, Math.max(500, this.length)),
           grid,
+          city: cityOf(message.city),
         })
         break
       }
@@ -547,6 +591,7 @@ export class RaceClient {
 
   frame(dt: number, simulated: number) {
     const engine = this.engine()
+    if (engine) this.town?.scene.update(engine.lampLevel)
     const start = this.start
     if (!engine || !start || this.phase === 'lobby') return
     const now = performance.now()
@@ -601,6 +646,8 @@ export class RaceClient {
     this.socket = null
     socket?.close()
     this.clearTrack()
+    this.town?.scene.dispose()
+    this.town = null
   }
 }
 
