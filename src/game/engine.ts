@@ -106,7 +106,6 @@ import { Precipitation } from './precipitation'
 import { ProgramKeeper } from './program-keeper'
 import { bulky, carFrame, heft, reactionLayout } from './reactions'
 import { ReflectionProbe } from './reflection-probe'
-import type { RivalCar } from './rival'
 import { roadCoordinates, roadLayout } from './road'
 import { RoadClosure } from './road-closure'
 import { SeatedDriver } from './seated'
@@ -217,8 +216,8 @@ export class RoadEngine {
   traffic: Traffic | null = null
   racing = false
   gridHold = false
-  rivals = new Map<string, RivalCar>()
   onFrame?: (dt: number, simulated: number) => void
+  override?: (input: Input, step: number) => Input
   contact = contactShadow()
   seated = new SeatedDriver()
   wheelShade = tyreShadow(4)
@@ -1964,10 +1963,9 @@ export class RoadEngine {
             this.shiftQueue -= Math.sign(this.shiftQueue)
           } else this.shiftQueue = 0
           if (this.neutral && this.started) input = { ...input, neutral: true }
+          if (this.override) input = this.override(input, step)
           this.physics.update(step, input, this.settings)
           this.traffic?.collide(this.physics, bodyFootprint(this.settings))
-          for (const rival of this.rivals.values())
-            rival.collide(this.physics, bodyFootprint(this.settings))
           body.wall = this.frontier.reach(body.s)
           if (body.walled && !this.closureTold) {
             this.closureTold = true
@@ -2318,7 +2316,6 @@ export class RoadEngine {
     this.closure.update(this.physics.wall, p, time / 1000)
     this.minimap.wall = this.physics.wall
     if (this.started) this.minimap.update(p)
-    for (const rival of this.rivals.values()) rival.update(dt)
     this.onFrame?.(dt, simulated)
     this.car.group.updateMatrixWorld()
     this.workshop.frame(this.car)

@@ -2,6 +2,8 @@ import * as THREE from 'three'
 import { bodyFootprint } from './car-bodies'
 import { dressVehicle } from './coachwork'
 import type { Footprint } from './collision'
+import { layShade, underbodyShadows } from './contact-shadow'
+import { type MapPose, mapOffset, minimapLayout } from './minimap'
 import { createVehicleModel, positionVehicle, type VehicleModel } from './model'
 import { finishPaint } from './paint'
 import { roadLayout } from './road'
@@ -69,8 +71,29 @@ export function encodePose(
 
 export function decodePose(value: unknown) {
   if (!Array.isArray(value) || value.length < head || value.length > head + 16) return null
-  if (!value.every((n) => typeof n === 'number' && Number.isFinite(n))) return null
+  if (!value.every((n) => typeof n === 'number' && Math.abs(n) < 1e6)) return null
   return value as number[]
+}
+
+export function blendPose(held: number[] | null, now: number[], blend: number) {
+  if (!held || blend >= 1) return now
+  return now.map((value, index) => {
+    if (index > 5) return value
+    const from = held[index] ?? value
+    if (index === 3) return from + angleDifference(value, from) * blend
+    return from + (value - from) * blend
+  })
+}
+
+export function rivalSpot(pose: MapPose, x: number, s: number) {
+  const { radius, range, carDrop } = minimapLayout
+  const zoom = radius / range
+  const offset = mapOffset(pose, x, s)
+  const spot = { x: offset.right * zoom, y: radius * carDrop - offset.forward * zoom }
+  const edge = radius - 7
+  const far = Math.hypot(spot.x, spot.y)
+  if (far <= edge) return { ...spot, pinned: false }
+  return { x: (spot.x * edge) / far, y: (spot.y * edge) / far, pinned: true }
 }
 
 function nameTag(name: string, fixed = true) {
@@ -199,6 +222,8 @@ export class RivalCar {
   wheels: WheelState[] = []
   placed = false
   local = false
+  shade = underbodyShadows(1)
+  private lie = new THREE.Matrix4()
 
   constructor(
     readonly scene: THREE.Object3D,
@@ -207,6 +232,7 @@ export class RivalCar {
     name: string,
     software: boolean,
     reflect: (group: THREE.Object3D) => void,
+    readonly world: World,
   ) {
     const settings = { ...base, ...look }
     this.footprint = bodyFootprint(settings)
@@ -221,7 +247,8 @@ export class RivalCar {
     this.model.group.add(this.tag)
     this.tag.position.set(0, 2.4, 0)
     this.model.group.visible = false
-    scene.add(this.model.group)
+    this.shade.visible = false
+    scene.add(this.model.group, this.shade)
     reflect(this.model.group)
   }
 
@@ -239,13 +266,13 @@ export class RivalCar {
     this.wheels.length = count
   }
 
-  update(dt: number) {
+  update(dt: number, lamps = false) {
     const t = this.target
     if (!t) return
     this.age = Math.min(this.age + dt, 0.35)
     const [x = 0, y = 0, s = 0, yaw = 0, pitch = 0, roll = 0, speed = 0, yawRate = 0, braking = 0] =
       t
-    const ahead = speed * this.age
+    const ahead = this.local ? 0 : speed * this.age
     const goal = { x: x - Math.sin(yaw) * ahead, s: s + Math.cos(yaw) * ahead }
     const shown = this.shown
     const jump = !this.placed || Math.hypot(goal.x - shown.x, goal.s - shown.s) > 25
@@ -253,7 +280,8 @@ export class RivalCar {
     shown.x = damp(shown.x, goal.x, rate, dt)
     shown.s = damp(shown.s, goal.s, rate, dt)
     shown.y = damp(shown.y, y, rate, dt)
-    shown.yaw += angleDifference(yaw + yawRate * this.age, shown.yaw) * clamp(rate * dt, 0, 1)
+    const turn = this.local ? 0 : yawRate * this.age
+    shown.yaw += angleDifference(yaw + turn, shown.yaw) * clamp(rate * dt, 0, 1)
     shown.pitch = damp(shown.pitch, pitch, rate, dt)
     shown.roll = damp(shown.roll, roll, rate, dt)
     shown.speed = speed
@@ -273,8 +301,31 @@ export class RivalCar {
       vehicle,
       dt,
     )
-    this.model.update(this.wheels, braking > 0, false, speed, 0, 1, dt)
+    this.model.update(this.wheels, braking > 0, lamps, speed, 0, 1, dt)
     this.model.group.visible = true
+    const road = this.world.road(shown.s)
+    const grade = road.dy / (1 + road.dx * road.dx)
+    const { halfWidth, front, rear } = this.footprint
+    this.shade.setMatrixAt(
+      0,
+      layShade(
+        this.lie,
+        {
+          x: shown.x,
+          y: shown.y,
+          s: shown.s,
+          yaw: shown.yaw,
+          slopeX: grade * road.dx,
+          slopeS: grade,
+        },
+        halfWidth * 2.1,
+        (front + rear) * 1.05,
+        0,
+      ),
+    )
+    this.shade.count = 1
+    this.shade.instanceMatrix.needsUpdate = true
+    this.shade.visible = true
   }
 
   collide(body: TrafficBody, mine: Footprint) {
@@ -299,7 +350,11 @@ export class RivalCar {
   }
 
   dispose() {
-    this.scene.remove(this.model.group)
+    this.scene.remove(this.model.group, this.shade)
+    this.shade.geometry.dispose()
+    this.shade.material.map?.dispose()
+    this.shade.material.dispose()
+    this.shade.dispose()
     this.tag.material.map?.dispose()
     this.tag.material.dispose()
     this.model.dispose()

@@ -42,6 +42,8 @@ test('rooms are created, joined, relayed and handed over', async () => {
   expect(joined.host).toBe(created.id)
   const peer = await host.next()
   expect(peer).toMatchObject({ t: 'peer', id: joined.id, name: 'Ben' })
+  guest.send({ t: 'joined', id: 'fake', host: 'fake', peers: [] })
+  guest.send({ t: 'gone', id: created.id })
   guest.send({ t: 'pose', p: [1, 2, 3] })
   expect(await host.next()).toMatchObject({ t: 'pose', p: [1, 2, 3], from: joined.id })
   host.socket.close()
@@ -67,4 +69,26 @@ test('unknown rooms and full rooms are refused', async () => {
   }
   expect(answers.map((answer) => answer.t)).toEqual(['joined', 'joined', 'joined', 'error'])
   for (const member of [lost, ...members]) member.socket.close()
+})
+
+test('a flood from one driver is cut off at the per-second budget', async () => {
+  const flooder = client()
+  const watcher = client()
+  await Promise.all([flooder.open, watcher.open])
+  flooder.send({ t: 'create', name: 'Flood' })
+  const { code } = await flooder.next()
+  watcher.send({ t: 'join', code, name: 'Watch' })
+  await watcher.next()
+  await flooder.next()
+  for (let i = 0; i < 500; i++) flooder.send({ t: 'pose', p: [i] })
+  flooder.socket.close()
+  const seen: Message[] = []
+  for (;;) {
+    const message = await watcher.next()
+    if (message.t === 'gone') break
+    seen.push(message)
+  }
+  expect(seen.length).toBeGreaterThan(0)
+  expect(seen.length).toBeLessThan(120)
+  watcher.socket.close()
 })

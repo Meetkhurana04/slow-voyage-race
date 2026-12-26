@@ -6,7 +6,7 @@ import { CarPhysics, type Input } from './physics'
 import { Pilot } from './pilot'
 import { roadCoordinates } from './road'
 import { type VehiclePatch, vehicleRoster } from './vehicle-roster'
-import { clamp, random, type Settings, type World } from './world'
+import { angleDifference, clamp, random, type Settings, type World } from './world'
 
 export const difficulties = ['easy', 'normal', 'hard'] as const
 export type Difficulty = (typeof difficulties)[number]
@@ -134,6 +134,35 @@ export function directed(persona: Persona, pace: Pace, attack: boolean) {
   return { skill: clamp(skill, 0, 1), behind: behind * strength }
 }
 
+export const finishDrift = { aim: 1.2, gain: 2, damp: 0.5, brake: 0.5, entry: 24, still: 3 }
+
+export class DriftStop {
+  private side = 0
+  private last: number | null = null
+  private kicked = false
+
+  input(body: Pick<Racer, 'x' | 's' | 'yaw' | 'speed'>, world: World, dt: number): Input {
+    const { aim, gain, damp, brake, entry, still } = finishDrift
+    const heading = angleDifference(body.yaw, world.road(body.s).yaw)
+    const rate = this.last === null || dt <= 0 ? 0 : angleDifference(heading, this.last) / dt
+    this.last = heading
+    if (!this.side) this.side = roadCoordinates(world, body.x, body.s).distance > 0 ? 1 : -1
+    const speed = Math.abs(body.speed)
+    const stopped = speed < still
+    this.kicked ||= speed < entry
+    const steer = clamp(gain * (this.side * aim - heading) - damp * rate, -1, 1)
+    return {
+      throttle: 0,
+      boost: false,
+      brake: stopped ? 0 : this.kicked ? brake : 0.8,
+      steer: stopped || !this.kicked ? 0 : steer,
+      steeringSource: null,
+      handbrake: stopped || (this.kicked && Math.abs(heading) < aim),
+      regenBrake: 0,
+    }
+  }
+}
+
 export interface Racer {
   s: number
   x: number
@@ -162,6 +191,7 @@ export class RaceDriver implements Racer {
   attack = 0
   rest = 0
   mistake: { kind: 'lift' | 'wide'; left: number } | null = null
+  finish: DriftStop | null = null
   private throttle = 0
   private roll: () => number
 
@@ -213,7 +243,9 @@ export class RaceDriver implements Racer {
   }
 
   step(dt: number) {
-    const input = this.shape(this.pilot.drive(this.physics, dt), dt)
+    const input = this.finish
+      ? this.finish.input(this, this.physics.world, dt)
+      : this.shape(this.pilot.drive(this.physics, dt), dt)
     this.physics.update(dt, input, this.physics.world.settings)
     this.time += dt
   }

@@ -1,4 +1,4 @@
-import { Bot, Car, Copy, Flag, LogOut, Users, X } from 'lucide-react'
+import { Bot, Car, Copy, Flag, LogOut, RotateCcw, Square, Users, X } from 'lucide-react'
 import { type RefObject, useEffect, useState } from 'react'
 import { bodyFor } from '../game/car-bodies'
 import type { RoadEngine } from '../game/engine'
@@ -54,6 +54,22 @@ export function RaceMode({
         <button type="button" disabled={!ready} onClick={() => setOpen(!open)}>
           <Flag size={15} /> Race lobby
         </button>
+        {race.solo && race.phase !== 'lobby' && (
+          <>
+            <button type="button" onClick={() => race.restart()}>
+              <RotateCcw size={15} /> Restart
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                race.stop()
+                setOpen(true)
+              }}
+            >
+              <Square size={13} /> Stop race
+            </button>
+          </>
+        )}
         <a href="/">Free drive</a>
       </nav>
       <RacePanel
@@ -84,6 +100,13 @@ function RacePanel({
     typeof localStorage === 'undefined' ? '' : (localStorage.getItem('race-name') ?? ''),
   )
   const [code, setCode] = useState('')
+  const [reveal, setReveal] = useState(false)
+  useEffect(() => {
+    setReveal(false)
+    if (race.phase !== 'finished') return
+    const timer = setTimeout(() => setReveal(true), 3000)
+    return () => clearTimeout(timer)
+  }, [race.phase])
   const remember = () => {
     try {
       localStorage.setItem('race-name', name)
@@ -125,7 +148,7 @@ function RacePanel({
           {Math.max(1, Math.ceil((race.goAt - performance.now()) / 1000))}
         </div>
       )}
-      {race.phase === 'finished' && (
+      {race.phase === 'finished' && reveal && (
         <section className="race-results" aria-label="Race results">
           <span className="eyebrow">{allDone ? 'RACE OVER' : 'YOU FINISHED'}</span>
           <h2>{ordinal(place || 1)} place</h2>
