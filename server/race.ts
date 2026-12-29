@@ -5,11 +5,15 @@ interface Member {
   id: string
   name: string
   room: string | null
+  second: number
+  sent: number
 }
 
 const port = Number(process.env.PORT ?? 3003)
 const dist = normalize(join(import.meta.dir, '..', 'dist', 'client'))
 const roomSize = 4
+const relayed = new Set(['hello', 'track', 'start', 'pose', 'finish'])
+const perSecond = 60
 const rooms = new Map<string, ServerWebSocket<Member>[]>()
 
 function send(ws: ServerWebSocket<Member>, message: object) {
@@ -75,7 +79,13 @@ export const server = Bun.serve<Member>({
   async fetch(request, server) {
     const url = new URL(request.url)
     if (url.pathname === '/ws') {
-      const data: Member = { id: crypto.randomUUID().slice(0, 8), name: 'Driver', room: null }
+      const data: Member = {
+        id: crypto.randomUUID().slice(0, 8),
+        name: 'Driver',
+        room: null,
+        second: 0,
+        sent: 0,
+      }
       if (server.upgrade(request, { data })) return
       return new Response('WebSocket upgrade failed', { status: 400 })
     }
@@ -86,6 +96,12 @@ export const server = Bun.serve<Member>({
     idleTimeout: 60,
     sendPings: true,
     message(ws, raw) {
+      const second = Math.floor(Date.now() / 1000)
+      if (ws.data.second !== second) {
+        ws.data.second = second
+        ws.data.sent = 0
+      }
+      if (++ws.data.sent > perSecond) return
       let message: Record<string, unknown>
       try {
         message = JSON.parse(String(raw))
@@ -106,7 +122,7 @@ export const server = Bun.serve<Member>({
       }
       if (message.t === 'leave') return leave(ws)
       const code = ws.data.room
-      if (!code) return
+      if (!code || !relayed.has(String(message.t))) return
       const text = JSON.stringify({ ...message, from: ws.data.id })
       for (const other of rooms.get(code) ?? []) if (other !== ws) other.send(text)
     },

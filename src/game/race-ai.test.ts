@@ -2,10 +2,20 @@ import { expect, test } from 'bun:test'
 import { simulate } from '../../scripts/race-sim'
 import { fitCar } from './engines'
 import { following } from './following'
-import { directed, leaderFor, persona, placeRacers, raceAi, rivalCars } from './race-ai'
+import {
+  DriftStop,
+  directed,
+  leaderFor,
+  persona,
+  placeRacers,
+  RaceDriver,
+  raceAi,
+  rivalCars,
+} from './race-ai'
 import { clash } from './rival'
+import { roadCoordinates } from './road'
 import type { TrafficBody } from './traffic'
-import { defaults, random, World } from './world'
+import { angleDifference, defaults, random, type Settings, World } from './world'
 
 const footprint = { front: 2.2, rear: 2.2, halfWidth: 0.9 }
 
@@ -83,4 +93,36 @@ test('a simulated race finishes close, with passing and without cars inside each
   expect(race.overlapping).toBe(0)
   expect(Math.abs(race.margin)).toBeLessThan(5)
   expect(race.passes).toBeGreaterThan(0)
+})
+
+test('past the finish line a car swings into a drift and stops sideways on the road', () => {
+  const step = 1 / 120
+  for (const [seed, run] of [
+    [3, 8],
+    [7, 22],
+  ] as const) {
+    const settings: Settings = {
+      ...defaults,
+      seed,
+      landscape: 'highlands',
+      roadWidth: 'race',
+      traffic: 'off',
+    }
+    const world = new World(settings)
+    const car = new RaceDriver(world, settings, 200, 0, { ...persona(0, 'hard', 7), launch: 0 }, 3)
+    for (let t = 0; t < run; t += step) car.step(step)
+    expect(car.speed).toBeGreaterThan(20)
+    car.finish = new DriftStop()
+    let peak = 0
+    let wide = 0
+    for (let t = 0; t < 5; t += step) {
+      car.step(step)
+      peak = Math.max(peak, Math.abs(angleDifference(car.yaw, world.road(car.s).yaw)))
+      wide = Math.max(wide, Math.abs(roadCoordinates(world, car.x, car.s).distance))
+    }
+    expect(Math.abs(car.speed)).toBeLessThan(0.1)
+    expect(peak).toBeGreaterThan(0.8)
+    expect(peak).toBeLessThan(1.8)
+    expect(wide).toBeLessThan(world.roadway.halfWidth)
+  }
 })

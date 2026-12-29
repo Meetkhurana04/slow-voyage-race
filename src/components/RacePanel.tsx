@@ -1,6 +1,7 @@
-import { Bot, Car, Copy, Flag, LogOut, Users, X } from 'lucide-react'
+import { Bot, Car, Copy, Flag, LogOut, RotateCcw, Square, Users, X } from 'lucide-react'
 import { type RefObject, useEffect, useState } from 'react'
 import { bodyFor } from '../game/car-bodies'
+import { cityTrack } from '../game/city/city'
 import type { RoadEngine } from '../game/engine'
 import { type Difficulty, difficulties } from '../game/race-ai'
 import type { Look } from '../game/rival'
@@ -54,7 +55,24 @@ export function RaceMode({
         <button type="button" disabled={!ready} onClick={() => setOpen(!open)}>
           <Flag size={15} /> Race lobby
         </button>
+        {race.solo && race.phase !== 'lobby' && (
+          <>
+            <button type="button" onClick={() => race.restart()}>
+              <RotateCcw size={15} /> Restart
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                race.stop()
+                setOpen(true)
+              }}
+            >
+              <Square size={13} /> Stop race
+            </button>
+          </>
+        )}
         <a href="/">Free drive</a>
+        {race.inCity && <small className="race-credit">© OpenStreetMap contributors</small>}
       </nav>
       <RacePanel
         race={race}
@@ -84,6 +102,13 @@ function RacePanel({
     typeof localStorage === 'undefined' ? '' : (localStorage.getItem('race-name') ?? ''),
   )
   const [code, setCode] = useState('')
+  const [reveal, setReveal] = useState(false)
+  useEffect(() => {
+    setReveal(false)
+    if (race.phase !== 'finished') return
+    const timer = setTimeout(() => setReveal(true), 3000)
+    return () => clearTimeout(timer)
+  }, [race.phase])
   const remember = () => {
     try {
       localStorage.setItem('race-name', name)
@@ -125,7 +150,7 @@ function RacePanel({
           {Math.max(1, Math.ceil((race.goAt - performance.now()) / 1000))}
         </div>
       )}
-      {race.phase === 'finished' && (
+      {race.phase === 'finished' && reveal && (
         <section className="race-results" aria-label="Race results">
           <span className="eyebrow">{allDone ? 'RACE OVER' : 'YOU FINISHED'}</span>
           <h2>{ordinal(place || 1)} place</h2>
@@ -292,12 +317,23 @@ function RacePanel({
                     key={item.id}
                     type="button"
                     disabled={!race.isHost}
-                    className={race.landscape === item.id ? 'selected' : ''}
+                    className={!race.city && race.landscape === item.id ? 'selected' : ''}
                     onClick={() => race.setTrack(race.length, item.id)}
                   >
                     {item.title}
                   </button>
                 ))}
+              </div>
+              <h3>Real city</h3>
+              <div className="race-options">
+                <button
+                  type="button"
+                  disabled={!race.isHost}
+                  className={race.city === 'cyberhub' ? 'selected' : ''}
+                  onClick={() => race.setTrack(race.length, race.landscape, 'cyberhub')}
+                >
+                  Gurugram · Cyber Hub
+                </button>
               </div>
               <h3>Distance</h3>
               <div className="race-options">
@@ -306,7 +342,7 @@ function RacePanel({
                     key={length}
                     type="button"
                     disabled={!race.isHost}
-                    className={race.length === length ? 'selected' : ''}
+                    className={!race.city && race.length === length ? 'selected' : ''}
                     onClick={() => race.setTrack(length, race.landscape)}
                   >
                     {length / 1000} km
@@ -317,6 +353,7 @@ function RacePanel({
                 <button
                   type="button"
                   className="primary-button"
+                  disabled={!!race.city && !cityTrack(race.city)}
                   onClick={() => {
                     race.launch()
                     setOpen(false)

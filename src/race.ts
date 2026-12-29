@@ -1,9 +1,29 @@
 import { useEffect, useReducer, useRef } from 'react'
 import { bodyFootprint } from './game/car-bodies'
+import {
+  type CityId,
+  cityCourse,
+  cityIds,
+  citySeed,
+  cityTrack,
+  enterCity,
+  loadCity,
+} from './game/city/city'
+import { kickDust } from './game/city/city-air'
+import { buildCity } from './game/city/city-scene'
 import type { RoadEngine } from './game/engine'
 import { landscapeIds } from './game/landscapes'
-import { type Difficulty, directField, persona, RaceDriver, rivalCars } from './game/race-ai'
+import { minimapLayout } from './game/minimap'
 import {
+  type Difficulty,
+  DriftStop,
+  directField,
+  persona,
+  RaceDriver,
+  rivalCars,
+} from './game/race-ai'
+import {
+  blendPose,
   clash,
   cleanLook,
   decodePose,
@@ -12,9 +32,11 @@ import {
   type Look,
   lookOf,
   RivalCar,
+  rivalSpot,
   sameLook,
 } from './game/rival'
-import type { Settings } from './game/world'
+import { decodeSettings } from './game/settings'
+import { clamp, type Settings } from './game/world'
 
 export type RacePhase = 'lobby' | 'countdown' | 'racing' | 'finished'
 
@@ -36,6 +58,7 @@ interface Start {
   s0: number
   length: number
   grid: string[]
+  city: CityId | null
 }
 
 export const raceLengths = [2000, 5000, 10000] as const
@@ -44,6 +67,7 @@ const countdown = 5000
 interface Bot {
   id: string
   driver: RaceDriver
+  held: number[] | null
 }
 const poseEvery = 50
 const step = 1 / 120
@@ -55,6 +79,8 @@ function serverUrl() {
   if (given) return given
   return `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`
 }
+
+const cityOf = (value: unknown) => (cityIds.includes(value as CityId) ? (value as CityId) : null)
 
 const number = (value: unknown, fallback: number) =>
   typeof value === 'number' && Number.isFinite(value) ? value : fallback
@@ -68,12 +94,19 @@ export class RaceClient {
   host = ''
   name = ''
   racers = new Map<string, Racer>()
+  rivals = new Map<string, RivalCar>()
+  private dots: HTMLCanvasElement | null = null
+  private tick = 0
   phase: RacePhase = 'lobby'
   start: Start | null = null
   goAt = 0
   clock = 0
   length: number = raceLengths[0]
   landscape: Settings['landscape'] = 'highlands'
+  city: CityId | null = null
+  private town: { id: CityId; leave: () => void; scene: ReturnType<typeof buildCity> } | null = null
+  private life: Settings['life'] | null = null
+  private loads = 0
   lastPose = 0
   gantries: { dispose(): void }[] = []
   bots: Bot[] = []
@@ -201,22 +234,39 @@ export class RaceClient {
     this.racers.clear()
     this.phase = 'lobby'
     this.start = null
+    this.park()
+    this.onChange()
+  }
+
+  private park() {
     const engine = this.engine()
-    if (engine) {
-      engine.racing = false
-      engine.gridHold = false
-    }
+    if (!engine) return
+    engine.override = undefined
+    engine.gridHold = true
+  }
+
+  restart() {
+    if (this.solo && this.start) this.go(this.start)
+  }
+
+  stop() {
+    if (!this.solo) return
+    this.clearTrack()
+    this.start = null
+    this.phase = 'lobby'
+    this.park()
     this.onChange()
   }
 
   private clearTrack() {
+    this.loads++
     for (const piece of this.gantries) piece.dispose()
     this.gantries = []
     this.bots = []
-    const engine = this.engine()
-    if (!engine) return
-    for (const rival of engine.rivals.values()) rival.dispose()
-    engine.rivals.clear()
+    for (const rival of this.rivals.values()) rival.dispose()
+    this.rivals.clear()
+    this.dots?.remove()
+    this.dots = null
   }
 
   hello() {
@@ -230,26 +280,45 @@ export class RaceClient {
     this.onChange()
   }
 
-  setTrack(length: number, landscape: Settings['landscape']) {
+  setTrack(length: number, landscape: Settings['landscape'], city: CityId | null = null) {
     this.length = length
     this.landscape = landscape
-    if (this.isHost) this.send({ t: 'track', length, landscape })
+    this.city = city
+    if (city) loadCity(city).then(() => this.onChange())
+    if (this.isHost) this.send({ t: 'track', length, landscape, city })
     this.onChange()
+  }
+
+  private enterTown(engine: RoadEngine, id: CityId | null) {
+    if (this.town?.id === id) return
+    this.town?.leave()
+    this.town?.scene.dispose()
+    this.town = null
+    const track = id && cityTrack(id)
+    if (!id || !track) return
+    const leave = enterCity(engine.world, track)
+    const scene = buildCity(engine.world, track)
+    engine.scene.add(scene.group)
+    this.town = { id, leave, scene }
   }
 
   launch() {
     if (!this.isHost) return
     const settings = this.settings()
+    const track = this.city && cityTrack(this.city)
+    if (this.city && !track) return
+    const course = track ? cityCourse(track) : { s0: 200, length: this.length }
     const start: Start = {
-      seed: (Math.random() * 2 ** 31) | 0,
-      landscape: this.landscape,
+      seed: track ? citySeed : (Math.random() * 2 ** 31) | 0,
+      landscape: track ? 'highlands' : this.landscape,
       season: settings.season,
       daylight: settings.daylight === 'cycle' ? 'day' : settings.daylight,
       weather: settings.weather,
       roadMode: 'winding',
-      s0: 200,
-      length: this.length,
+      s0: course.s0,
+      length: course.length,
       grid: [...this.racers.keys()],
+      city: this.city,
     }
     this.send({ t: 'start', ...start })
     this.go(start)
@@ -258,8 +327,21 @@ export class RaceClient {
   private go(start: Start) {
     const engine = this.engine()
     if (!engine) return
+    if (start.city && !cityTrack(start.city)) {
+      const loads = this.loads
+      loadCity(start.city).then(
+        () => loads === this.loads && this.go(start),
+        () => {
+          this.error = 'Could not load the city.'
+          this.onChange()
+        },
+      )
+      return
+    }
     this.clearTrack()
     this.start = start
+    if (!this.town) this.life = this.settings().life
+    this.enterTown(engine, start.city)
     this.apply({
       seed: start.seed,
       landscape: start.landscape,
@@ -269,11 +351,12 @@ export class RaceClient {
       roadMode: start.roadMode,
       roadWidth: 'race',
       traffic: 'off',
+      ...(start.city ? { life: 'none' as const } : this.life ? { life: this.life } : {}),
     })
     this.begin()
     engine.setAssistance('off')
     engine.setPaused(false)
-    engine.racing = true
+    engine.override = undefined
     engine.gridHold = true
     const offset = (id: string) =>
       (Math.max(0, start.grid.indexOf(id)) - (start.grid.length - 1) / 2) * 3.6
@@ -305,7 +388,7 @@ export class RaceClient {
       index++
       driver.physics.trunks = engine.physics.trunks
       driver.physics.fences = engine.physics.fences
-      this.bots.push({ id: racer.id, driver })
+      this.bots.push({ id: racer.id, driver, held: null })
       const rival = this.rivalFor(racer)
       rival.local = true
       rival.setPose(encodePose(driver.physics, false))
@@ -341,16 +424,16 @@ export class RaceClient {
         const id = String(message.id)
         this.racers.set(id, { id, name: String(message.name), look: null, s: 0, time: null })
         this.hello()
-        if (this.isHost) this.send({ t: 'track', length: this.length, landscape: this.landscape })
+        if (this.isHost)
+          this.send({ t: 'track', length: this.length, landscape: this.landscape, city: this.city })
         break
       }
       case 'gone': {
         const id = String(message.id)
         this.racers.delete(id)
         this.host = String(message.host)
-        const engine = this.engine()
-        engine?.rivals.get(id)?.dispose()
-        engine?.rivals.delete(id)
+        this.rivals.get(id)?.dispose()
+        this.rivals.delete(id)
         break
       }
       case 'error':
@@ -361,11 +444,10 @@ export class RaceClient {
         if (!racer) return
         if (typeof message.name === 'string') racer.name = message.name.slice(0, 16)
         racer.look = cleanLook(message.look)
-        const engine = this.engine()
-        const rival = engine?.rivals.get(from)
+        const rival = this.rivals.get(from)
         if (rival && !sameLook(rival.look, racer.look)) {
           rival.dispose()
-          engine?.rivals.delete(from)
+          this.rivals.delete(from)
         }
         break
       }
@@ -374,24 +456,31 @@ export class RaceClient {
         this.length = number(message.length, this.length)
         if (landscapeIds.includes(message.landscape as Settings['landscape']))
           this.landscape = message.landscape as Settings['landscape']
+        this.city = cityOf(message.city)
+        if (this.city) loadCity(this.city).then(() => this.onChange())
         break
       case 'start': {
         if (from !== this.host) return
         const grid = Array.isArray(message.grid) ? message.grid.map(String) : []
         if (!landscapeIds.includes(message.landscape as Settings['landscape'])) return
-        const settings = this.settings()
+        const sky = decodeSettings({
+          season: message.season,
+          daylight: message.daylight,
+          weather: message.weather,
+        })
         this.length = number(message.length, this.length)
         this.landscape = message.landscape as Settings['landscape']
         this.go({
           seed: number(message.seed, 1) | 0,
           landscape: this.landscape,
-          season: (message.season as Settings['season']) ?? settings.season,
-          daylight: (message.daylight as Settings['daylight']) ?? settings.daylight,
-          weather: (message.weather as Settings['weather']) ?? settings.weather,
+          season: sky.season,
+          daylight: sky.daylight,
+          weather: sky.weather,
           roadMode: 'winding',
           s0: number(message.s0, 200),
           length: Math.min(50000, Math.max(500, this.length)),
           grid,
+          city: cityOf(message.city),
         })
         break
       }
@@ -419,7 +508,7 @@ export class RaceClient {
   private rivalFor(racer: Racer) {
     const engine = this.engine()
     if (!engine) throw new Error('no engine')
-    let rival = engine.rivals.get(racer.id)
+    let rival = this.rivals.get(racer.id)
     if (!rival) {
       rival = new RivalCar(
         engine.scene,
@@ -428,8 +517,9 @@ export class RaceClient {
         racer.name,
         engine.software,
         (group) => engine.reflect(group, engine.scene.environment),
+        engine.world,
       )
-      engine.rivals.set(racer.id, rival)
+      this.rivals.set(racer.id, rival)
     }
     return rival
   }
@@ -452,6 +542,8 @@ export class RaceClient {
     const steps = Math.round(simulated / step)
     const before = this.clock - simulated
     for (let k = 0; k < steps; k++) {
+      if (k === steps - 1)
+        for (const bot of this.bots) bot.held = encodePose(bot.driver.physics, false)
       for (const driver of drivers) driver.step(step)
       for (let a = 0; a < drivers.length; a++)
         for (let b = a + 1; b < drivers.length; b++) {
@@ -463,23 +555,64 @@ export class RaceClient {
         const racer = this.racers.get(bot.id)
         if (racer && racer.time === null && bot.driver.s >= start.s0 + length) {
           racer.time = before + (k + 1) * step
+          bot.driver.finish = new DriftStop()
           this.onChange()
         }
       }
     }
+    const blend = clamp(engine.simulation.accumulator / engine.simulation.step, 0, 1)
     for (const bot of this.bots) {
       clash(engine.physics, mine, bot.driver.physics, bot.driver.footprint)
       const racer = this.racers.get(bot.id)
       if (!racer) continue
       racer.s = bot.driver.s
-      this.rivalFor(racer).setPose(
-        encodePose(bot.driver.physics, bot.driver.physics.brakeForce > 0),
-      )
+      const now = encodePose(bot.driver.physics, bot.driver.physics.brakeForce > 0)
+      this.rivalFor(racer).setPose(blendPose(bot.held, now, blend))
     }
   }
 
-  frame(simulated: number) {
+  private drawMap(engine: RoadEngine) {
+    if (!this.dots?.isConnected) {
+      const map = document.querySelector('.minimap')
+      if (!map) return
+      this.dots = document.createElement('canvas')
+      this.dots.className = 'race-dots'
+      map.append(this.dots)
+    }
+    const { size } = minimapLayout
+    const scale = Math.min(window.devicePixelRatio || 1, 2)
+    const pixels = Math.round(size * scale)
+    if (this.dots.width !== pixels) this.dots.width = this.dots.height = pixels
+    const context = this.dots.getContext('2d')
+    if (!context) return
+    context.setTransform(scale, 0, 0, scale, 0, 0)
+    context.clearRect(0, 0, size, size)
+    const pose = engine.present()
+    for (const rival of this.rivals.values()) {
+      if (!rival.placed) continue
+      const spot = rivalSpot(pose, rival.shown.x, rival.shown.s)
+      context.beginPath()
+      context.arc(size / 2 + spot.x, size / 2 + spot.y, 3, 0, Math.PI * 2)
+      context.fillStyle = rival.look.color
+      context.strokeStyle = spot.pinned ? '#ffffff' : '#1d2822'
+      context.lineWidth = 1.6
+      context.fill()
+      context.stroke()
+    }
+  }
+
+  private cityFrame(engine: RoadEngine, scene: ReturnType<typeof buildCity>, dt: number) {
+    scene.update(engine.lampLevel, dt, engine.camera, engine.renderer.domElement.height)
+    const particles = engine.effects?.particles
+    if (!particles || !dt) return
+    const time = performance.now() / 1000
+    kickDust(particles, engine.physics, scene.base, dt, time)
+    for (const rival of this.rivals.values()) kickDust(particles, rival.shown, scene.base, dt, time)
+  }
+
+  frame(dt: number, simulated: number) {
     const engine = this.engine()
+    if (engine && this.town) this.cityFrame(engine, this.town.scene, simulated > 0 ? dt : 0)
     const start = this.start
     if (!engine || !start || this.phase === 'lobby') return
     const now = performance.now()
@@ -493,10 +626,17 @@ export class RaceClient {
       this.clock += simulated
       this.driveBots(simulated, start)
     }
+    if (simulated > 0)
+      for (const rival of this.rivals.values())
+        rival.collide(engine.physics, bodyFootprint(engine.settings))
+    for (const rival of this.rivals.values()) rival.update(dt, engine.lampLevel > 0.05)
+    if (this.tick++ % 2 === 0) this.drawMap(engine)
     if (mine) mine.s = engine.physics.s
     if (this.phase === 'racing' && mine && mine.time === null) {
       if (engine.physics.s >= start.s0 + start.length) {
         mine.time = this.clock
+        const drift = new DriftStop()
+        engine.override = (_, dt) => drift.input(engine.physics, engine.world, dt)
         this.send({ t: 'finish', time: mine.time })
         this.phase = 'finished'
         this.onChange()
@@ -527,6 +667,13 @@ export class RaceClient {
     this.socket = null
     socket?.close()
     this.clearTrack()
+    this.town?.leave()
+    this.town?.scene.dispose()
+    this.town = null
+  }
+
+  get inCity() {
+    return this.town !== null
   }
 }
 
@@ -554,7 +701,10 @@ export function useRace(
   useEffect(() => {
     const instance = engine()
     if (!instance) return
-    instance.onFrame = (_, simulated) => race.frame(simulated)
+    instance.onFrame = (dt, simulated) => race.frame(dt, simulated)
+    instance.racing = true
+    if (race.phase === 'lobby') instance.gridHold = true
+    if (import.meta.env.DEV) Reflect.set(window, 'race', race)
     return () => {
       instance.onFrame = undefined
     }

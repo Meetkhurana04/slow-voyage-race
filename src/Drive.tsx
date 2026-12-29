@@ -24,13 +24,12 @@ import {
   Warehouse,
   Zap,
 } from 'lucide-react'
-import { useEffect, useRef } from 'react'
+import { type ReactNode, useEffect, useRef } from 'react'
 import { Cluster, MouseBar, RoadFinder, Speed, Trip, TurnBack } from './components/Dashboard'
 import { GaragePanel } from './components/GaragePanel'
 import { Help } from './components/Help'
 import { IconButton } from './components/IconButton'
 import { Modal } from './components/Modal'
-import { RaceMode } from './components/RacePanel'
 import { SettingsPanel } from './components/SettingsPanel'
 import { bodyFor } from './game/car-bodies'
 import { carPictureFor, warmCarPicture } from './game/car-pictures'
@@ -57,7 +56,14 @@ const vehicleIcons: Record<Vehicle, typeof Car> = {
   supercar: Zap,
 }
 
-export function Drive({ race = false }: { race?: boolean }) {
+export function Drive({
+  remember = true,
+  extra,
+}: {
+  remember?: boolean
+  extra?: (drive: ReturnType<typeof useDrive>) => ReactNode
+}) {
+  const drive = useDrive({ remember })
   const {
     canvas,
     minimap,
@@ -96,7 +102,7 @@ export function Drive({ race = false }: { race?: boolean }) {
     leaveGarage,
     skipGarage,
     garageJob,
-  } = useDrive({ remember: !race })
+  } = drive
   const garaged = state.garage.phase !== 'idle'
   const assistance = state.assistance === 'off' ? settings.autodriveMode : state.assistance
   const VehicleIcon = vehicleIcons[settings.vehicle]
@@ -429,20 +435,7 @@ export function Drive({ race = false }: { race?: boolean }) {
           onSkip={skipGarage}
         />
       )}
-      {race && (
-        <RaceMode
-          engine={engine}
-          ready={ready}
-          settings={settings}
-          apply={apply}
-          start={() => start()}
-          setHelp={setHelp}
-          chooseCar={() => {
-            setTab('vehicle')
-            setPanel(true)
-          }}
-        />
-      )}
+      {extra?.(drive)}
       {help && <Help onClose={() => setHelp(false)} />}
       {error && (
         <Modal onClose={() => setError('')}>
