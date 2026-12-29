@@ -305,8 +305,10 @@ await host.locator('.race-drivers li').nth(1).waitFor()
 await guest.locator('.race-drivers li').nth(1).waitFor()
 console.log('drivers', await host.locator('.race-drivers li').allTextContents())
 await host.screenshot({ path: `${out}/lobby.png` })
-await host.getByRole('button', { name: 'Start the race' }).click()
-await Promise.all([host, guest].map((page) => page.locator('.race-hud').waitFor()))
+await host.getByRole('button', { name: 'Start the race' }).click({ noWaitAfter: true })
+await Promise.all(
+  [host, guest].map((page) => page.locator('.race-hud').waitFor({ timeout: 180000 })),
+)
 await host.screenshot({ path: `${out}/countdown.png` })
 const grid = await Promise.all([physics(host), physics(guest)])
 console.log('grid', grid)

@@ -9,7 +9,7 @@ import {
   enterCity,
   loadCity,
 } from './game/city/city'
-import { buildCity } from './game/city/city-scene'
+import { buildCity, type CityCar } from './game/city/city-scene'
 import type { RoadEngine } from './game/engine'
 import { landscapeIds } from './game/landscapes'
 import { minimapLayout } from './game/minimap'
@@ -104,6 +104,7 @@ export class RaceClient {
   landscape: Settings['landscape'] = 'highlands'
   city: CityId | null = null
   private town: { id: CityId; leave: () => void; scene: ReturnType<typeof buildCity> } | null = null
+  private cars: CityCar[] = []
   lastPose = 0
   gantries: { dispose(): void }[] = []
   bots: Bot[] = []
@@ -589,9 +590,22 @@ export class RaceClient {
     }
   }
 
+  private cityFrame(engine: RoadEngine, scene: ReturnType<typeof buildCity>, dt: number) {
+    const bodies = [engine.physics, ...[...this.rivals.values()].map((rival) => rival.shown)]
+    bodies.forEach((body, index) => {
+      const car = this.cars[index] ?? { x: 0, y: 0, z: 0, speed: 0 }
+      this.cars[index] = car
+      car.x = body.x
+      car.z = -body.s
+      car.speed = Math.abs(body.speed)
+    })
+    this.cars.length = bodies.length
+    scene.update(engine.lampLevel, dt, this.cars, engine.camera, engine.renderer.domElement.height)
+  }
+
   frame(dt: number, simulated: number) {
     const engine = this.engine()
-    if (engine) this.town?.scene.update(engine.lampLevel)
+    if (engine && this.town) this.cityFrame(engine, this.town.scene, dt)
     const start = this.start
     if (!engine || !start || this.phase === 'lobby') return
     const now = performance.now()

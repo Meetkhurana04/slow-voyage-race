@@ -2,6 +2,9 @@ import * as THREE from 'three'
 import { roadPoint } from '../road'
 import type { World } from '../world'
 import { type CityTrack, cityRoad } from './city'
+import { CityAir, leafMaterial } from './city-air'
+import { facadeMaterial } from './city-facade'
+import { contactShade, groundMaterial, puddles, tyreMarks } from './city-ground'
 
 const walls: Record<string, readonly string[]> = {
   house: ['#e8dcc0', '#e9d39a', '#d9a68a', '#eeeae0', '#e3b9b0', '#bcd2d8', '#d8c4a0', '#f0e6d2'],
@@ -110,58 +113,6 @@ function buildingGeometry(track: CityTrack, base: number) {
   return { geometry, tanks, signs }
 }
 
-function facadeMaterial(night: { value: number }) {
-  const material = new THREE.MeshStandardMaterial({
-    vertexColors: true,
-    roughness: 0.85,
-    metalness: 0.05,
-  })
-  material.onBeforeCompile = (shader) => {
-    shader.uniforms.night = night
-    shader.vertexShader = shader.vertexShader
-      .replace(
-        '#include <common>',
-        '#include <common>\nattribute vec3 facade;\nvarying vec3 vFacade;',
-      )
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvFacade = facade;')
-    shader.fragmentShader = shader.fragmentShader
-      .replace(
-        '#include <common>',
-        '#include <common>\nvarying vec3 vFacade;\nuniform float night;\nfloat windowMask;\nfloat windowLit;',
-      )
-      .replace(
-        '#include <color_fragment>',
-        `#include <color_fragment>
-windowMask = 0.0;
-windowLit = 0.0;
-if (vFacade.x >= 0.0) {
-  float glass = vFacade.z;
-  vec2 cell = vec2(vFacade.x / mix(3.4, 2.2, glass), vFacade.y / 3.3);
-  vec2 f = fract(cell);
-  float wide = mix(0.2, 0.04, glass);
-  float tall = mix(0.32, 0.12, glass);
-  windowMask = step(wide, f.x) * step(f.x, 1.0 - wide) * step(tall, f.y) * step(f.y, 0.88) * step(3.0, vFacade.y);
-  float pick = fract(sin(dot(floor(cell), vec2(12.9898, 78.233))) * 43758.5453);
-  windowLit = step(0.62, pick) * windowMask;
-  vec3 pane = mix(vec3(0.26, 0.29, 0.31), vec3(0.32, 0.46, 0.58), glass);
-  diffuseColor.rgb = mix(diffuseColor.rgb, pane, windowMask * 0.9);
-  float shop = (1.0 - glass) * step(vFacade.y, 3.0) * step(0.4, vFacade.y);
-  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.42, 0.42, 0.44), shop * step(0.1, fract(vFacade.x / 4.0)) * 0.8);
-  diffuseColor.rgb *= 1.0 - 0.18 * step(fract(vFacade.y / 3.3), 0.06);
-}`,
-      )
-      .replace(
-        '#include <emissivemap_fragment>',
-        '#include <emissivemap_fragment>\ntotalEmissiveRadiance += windowLit * night * vec3(1.0, 0.78, 0.45) * 1.4;',
-      )
-      .replace(
-        '#include <roughnessmap_fragment>',
-        '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.18, windowMask * vFacade.z);',
-      )
-  }
-  return material
-}
-
 function ribbon(points: [number, number][], width: number, y: number) {
   const position: number[] = []
   for (let i = 0; i + 1 < points.length; i++) {
@@ -211,7 +162,7 @@ function band(track: CityTrack, near: number, far: number, y: number) {
 
 function mesh(
   position: number[],
-  color: string,
+  kind: Parameters<typeof groundMaterial>[0],
   options: THREE.MeshStandardMaterialParameters = {},
 ) {
   const geometry = new THREE.BufferGeometry()
@@ -219,13 +170,7 @@ function mesh(
   geometry.computeVertexNormals()
   const result = new THREE.Mesh(
     geometry,
-    new THREE.MeshStandardMaterial({
-      color,
-      roughness: 0.95,
-      polygonOffset: true,
-      polygonOffsetFactor: -2,
-      ...options,
-    }),
+    groundMaterial(kind, { polygonOffset: true, polygonOffsetFactor: -2, ...options }),
   )
   result.receiveShadow = true
   return result
@@ -250,6 +195,13 @@ const place = (x: number, y: number, s: number, yaw = 0, scale = new THREE.Vecto
     new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw),
     scale,
   )
+
+export interface CityCar {
+  x: number
+  y: number
+  z: number
+  speed: number
+}
 
 export function buildCity(world: World, track: CityTrack) {
   const group = new THREE.Group()
@@ -305,11 +257,7 @@ export function buildCity(world: World, track: CityTrack) {
     }
   }
   const bark = new THREE.MeshStandardMaterial({ color: '#5b4636', roughness: 1 })
-  const leaves = new THREE.MeshStandardMaterial({
-    color: '#3f6b35',
-    roughness: 0.95,
-    flatShading: true,
-  })
+  const leaves = leafMaterial()
   group.add(
     instanced(new THREE.CylinderGeometry(0.16, 0.24, 4, 7).translate(0, 2, 0), bark, trunks),
   )
@@ -332,29 +280,34 @@ export function buildCity(world: World, track: CityTrack) {
     }
     if (points.length > 1) streets.push(...ribbon(points, street.w, base + 0.07))
   }
-  group.add(mesh(streets, '#3d3d40'))
+  group.add(mesh(streets, 'asphalt', { color: '#3d3d40' }))
   for (const [near, far] of [
     [-(halfWidth + 5), -(halfWidth + 180)],
     [2 * median + halfWidth + 4, 2 * median + halfWidth + 180],
   ] as const)
-    group.add(mesh(band(track, near, far, base + 0.02), '#6f6a61', { side: THREE.DoubleSide }))
+    group.add(mesh(band(track, near, far, base + 0.02), 'dust', { side: THREE.DoubleSide }))
 
-  group.add(mesh(band(track, -(halfWidth + 1.3), -(halfWidth + 5), base + 0.18), '#a39686'))
+  group.add(mesh(band(track, -(halfWidth + 1.3), -(halfWidth + 5), base + 0.18), 'paver'))
   group.add(
-    mesh(band(track, halfWidth + 0.9, 2 * median - halfWidth * 0.75, base + 0.22), '#a9a59c'),
+    mesh(band(track, halfWidth + 0.9, 2 * median - halfWidth * 0.75, base + 0.22), 'concrete'),
   )
   group.add(
     mesh(
       band(track, 2 * median - halfWidth * 0.75, 2 * median + halfWidth * 0.75, base + 0.03),
-      '#38383b',
+      'asphalt',
     ),
   )
   group.add(
     mesh(
       band(track, 2 * median + halfWidth * 0.75, 2 * median + halfWidth + 4, base + 0.18),
-      '#a39686',
+      'paver',
     ),
   )
+  const shade = contactShade(track, base)
+  shade.renderOrder = 1
+  const wet = puddles(track, base)
+  wet.renderOrder = 2
+  group.add(shade, wet, tyreMarks(track, base))
 
   const metro: [number, number][] = []
   for (let i = 0; i < track.metro.length; i += 2)
@@ -427,6 +380,7 @@ export function buildCity(world: World, track: CityTrack) {
 
   const poles: THREE.Matrix4[] = []
   const heads: THREE.Matrix4[] = []
+  const cones: THREE.Vector3[] = []
   for (let s = track.first - 200; s < track.first + track.x.length + 200; s += 32) {
     const center = road(s)
     for (const [side, offset] of [
@@ -438,6 +392,7 @@ export function buildCity(world: World, track: CityTrack) {
       poles.push(place(foot.x, base, foot.s, yaw))
       const head = roadPoint(center, s, offset - side * 2.2)
       heads.push(place(head.x, base + 9.1, head.s, yaw))
+      cones.push(new THREE.Vector3(head.x, base + 9.1, -head.s))
     }
   }
   const steel = new THREE.MeshStandardMaterial({ color: '#6f757a', roughness: 0.5, metalness: 0.6 })
@@ -451,13 +406,20 @@ export function buildCity(world: World, track: CityTrack) {
   )
   group.add(instanced(new THREE.BoxGeometry(0.5, 0.18, 2.6), lamp, heads))
 
+  const air = new CityAir(base)
+  air.addLampCones(cones)
+  group.add(air.group)
+
   return {
     group,
-    update(lamps: number) {
+    update(lamps: number, dt: number, cars: CityCar[], camera: THREE.Camera, height: number) {
       night.value = lamps
       lamp.emissiveIntensity = lamps * 2.5
+      air.viewHeight = height
+      air.update(dt, lamps, cars, camera)
     },
     dispose() {
+      air.dispose()
       group.removeFromParent()
       group.traverse((node) => {
         if (node instanceof THREE.Mesh) {
