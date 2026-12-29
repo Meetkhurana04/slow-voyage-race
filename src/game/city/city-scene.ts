@@ -2,9 +2,10 @@ import * as THREE from 'three'
 import { roadPoint } from '../road'
 import type { World } from '../world'
 import { type CityTrack, cityRoad } from './city'
-import { CityAir, leafMaterial } from './city-air'
+import { cityAir, leafMaterial } from './city-air'
 import { facadeMaterial } from './city-facade'
 import { contactShade, groundMaterial, puddles, tyreMarks } from './city-ground'
+import { hash } from './city-noise'
 
 const walls: Record<string, readonly string[]> = {
   house: ['#e8dcc0', '#e9d39a', '#d9a68a', '#eeeae0', '#e3b9b0', '#bcd2d8', '#d8c4a0', '#f0e6d2'],
@@ -13,11 +14,6 @@ const walls: Record<string, readonly string[]> = {
   tagged: ['#5d7388', '#48606f'],
 }
 const glassiness: Record<string, number> = { house: 0, block: 0.4, office: 1, tagged: 1 }
-
-function hash(n: number) {
-  const x = Math.sin(n * 127.1 + 311.7) * 43758.5453
-  return x - Math.floor(x)
-}
 
 const boards = ['#c8202a', '#f2b705', '#1f5fd1', '#1d9a5b', '#e8601c', '#ffffff', '#7a2a8c']
 
@@ -196,13 +192,6 @@ const place = (x: number, y: number, s: number, yaw = 0, scale = new THREE.Vecto
     scale,
   )
 
-export interface CityCar {
-  x: number
-  y: number
-  z: number
-  speed: number
-}
-
 export function buildCity(world: World, track: CityTrack) {
   const group = new THREE.Group()
   group.name = 'city'
@@ -307,7 +296,7 @@ export function buildCity(world: World, track: CityTrack) {
   shade.renderOrder = 1
   const wet = puddles(track, base)
   wet.renderOrder = 2
-  group.add(shade, wet, tyreMarks(track, base))
+  group.add(shade, wet, tyreMarks(track))
 
   const metro: [number, number][] = []
   for (let i = 0; i < track.metro.length; i += 2)
@@ -406,26 +395,25 @@ export function buildCity(world: World, track: CityTrack) {
   )
   group.add(instanced(new THREE.BoxGeometry(0.5, 0.18, 2.6), lamp, heads))
 
-  const air = new CityAir(base)
-  air.addLampCones(cones)
+  const air = cityAir(cones)
   group.add(air.group)
 
   return {
     group,
-    update(lamps: number, dt: number, cars: CityCar[], camera: THREE.Camera, height: number) {
+    base,
+    update(lamps: number, dt: number, camera: THREE.Camera, height: number) {
       night.value = lamps
       lamp.emissiveIntensity = lamps * 2.5
-      air.viewHeight = height
-      air.update(dt, lamps, cars, camera)
+      air.update(dt, lamps, camera, height)
     },
     dispose() {
-      air.dispose()
       group.removeFromParent()
       group.traverse((node) => {
-        if (node instanceof THREE.Mesh) {
+        if (node instanceof THREE.Mesh || node instanceof THREE.Points) {
           node.geometry.dispose()
           for (const material of [node.material].flat()) material.dispose()
         }
+        if (node instanceof THREE.InstancedMesh) node.dispose()
       })
     },
   }

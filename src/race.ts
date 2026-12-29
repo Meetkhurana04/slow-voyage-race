@@ -9,7 +9,8 @@ import {
   enterCity,
   loadCity,
 } from './game/city/city'
-import { buildCity, type CityCar } from './game/city/city-scene'
+import { kickDust } from './game/city/city-air'
+import { buildCity } from './game/city/city-scene'
 import type { RoadEngine } from './game/engine'
 import { landscapeIds } from './game/landscapes'
 import { minimapLayout } from './game/minimap'
@@ -104,7 +105,8 @@ export class RaceClient {
   landscape: Settings['landscape'] = 'highlands'
   city: CityId | null = null
   private town: { id: CityId; leave: () => void; scene: ReturnType<typeof buildCity> } | null = null
-  private cars: CityCar[] = []
+  private life: Settings['life'] | null = null
+  private loads = 0
   lastPose = 0
   gantries: { dispose(): void }[] = []
   bots: Bot[] = []
@@ -257,6 +259,7 @@ export class RaceClient {
   }
 
   private clearTrack() {
+    this.loads++
     for (const piece of this.gantries) piece.dispose()
     this.gantries = []
     this.bots = []
@@ -325,11 +328,19 @@ export class RaceClient {
     const engine = this.engine()
     if (!engine) return
     if (start.city && !cityTrack(start.city)) {
-      loadCity(start.city).then(() => this.go(start))
+      const loads = this.loads
+      loadCity(start.city).then(
+        () => loads === this.loads && this.go(start),
+        () => {
+          this.error = 'Could not load the city.'
+          this.onChange()
+        },
+      )
       return
     }
     this.clearTrack()
     this.start = start
+    if (!this.town) this.life = this.settings().life
     this.enterTown(engine, start.city)
     this.apply({
       seed: start.seed,
@@ -340,7 +351,7 @@ export class RaceClient {
       roadMode: start.roadMode,
       roadWidth: 'race',
       traffic: 'off',
-      ...(start.city ? { life: 'none' as const } : {}),
+      ...(start.city ? { life: 'none' as const } : this.life ? { life: this.life } : {}),
     })
     this.begin()
     engine.setAssistance('off')
@@ -591,21 +602,17 @@ export class RaceClient {
   }
 
   private cityFrame(engine: RoadEngine, scene: ReturnType<typeof buildCity>, dt: number) {
-    const bodies = [engine.physics, ...[...this.rivals.values()].map((rival) => rival.shown)]
-    bodies.forEach((body, index) => {
-      const car = this.cars[index] ?? { x: 0, y: 0, z: 0, speed: 0 }
-      this.cars[index] = car
-      car.x = body.x
-      car.z = -body.s
-      car.speed = Math.abs(body.speed)
-    })
-    this.cars.length = bodies.length
-    scene.update(engine.lampLevel, dt, this.cars, engine.camera, engine.renderer.domElement.height)
+    scene.update(engine.lampLevel, dt, engine.camera, engine.renderer.domElement.height)
+    const particles = engine.effects?.particles
+    if (!particles || !dt) return
+    const time = performance.now() / 1000
+    kickDust(particles, engine.physics, scene.base, dt, time)
+    for (const rival of this.rivals.values()) kickDust(particles, rival.shown, scene.base, dt, time)
   }
 
   frame(dt: number, simulated: number) {
     const engine = this.engine()
-    if (engine && this.town) this.cityFrame(engine, this.town.scene, dt)
+    if (engine && this.town) this.cityFrame(engine, this.town.scene, simulated > 0 ? dt : 0)
     const start = this.start
     if (!engine || !start || this.phase === 'lobby') return
     const now = performance.now()
@@ -660,8 +667,13 @@ export class RaceClient {
     this.socket = null
     socket?.close()
     this.clearTrack()
+    this.town?.leave()
     this.town?.scene.dispose()
     this.town = null
+  }
+
+  get inCity() {
+    return this.town !== null
   }
 }
 

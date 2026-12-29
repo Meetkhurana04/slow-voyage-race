@@ -80,7 +80,7 @@ function smooth(line: Point[], radius: number, passes: number) {
   return current
 }
 
-export function sampleRoad(line: Point[]) {
+function sampleRoad(line: Point[]) {
   const first = Math.ceil((line[0] as Point)[1])
   const last = Math.floor((line[line.length - 1] as Point)[1])
   const xs: number[] = []

@@ -1,3 +1,5 @@
+import type * as THREE from 'three'
+
 export const cityNoise = /* glsl */ `
 float cityHash(vec2 p) {
   p = fract(p * vec2(123.34, 456.21));
@@ -26,7 +28,45 @@ float cityFbm(vec2 p) {
 }
 `
 
-export function patch(source: string, anchor: string, addition: string) {
+export const cityBump = /* glsl */ `
+vec3 cityDx = dFdx(-vViewPosition);
+vec3 cityDy = dFdy(-vViewPosition);
+vec3 cityR1 = cross(cityDy, normal);
+vec3 cityR2 = cross(normal, cityDx);
+float cityDet = dot(cityDx, cityR1) * faceDirection;
+normal = normalize(abs(cityDet) * normal - sign(cityDet) * (dFdx(cityHeight) * cityR1 + dFdy(cityHeight) * cityR2));
+`
+
+export function hash(n: number) {
+  const x = Math.sin(n * 127.1 + 311.7) * 43758.5453
+  return x - Math.floor(x)
+}
+
+function patch(source: string, anchor: string, addition: string) {
   if (!source.includes(anchor)) throw new Error(`shader anchor missing: ${anchor}`)
   return source.replace(anchor, `${anchor}\n${addition}`)
+}
+
+type Patches = [anchor: string, code: string][]
+
+export function decorate<T extends THREE.Material>(
+  material: T,
+  key: string,
+  vertex: Patches,
+  fragment: Patches,
+  uniforms: Record<string, THREE.IUniform> = {},
+) {
+  material.customProgramCacheKey = () => key
+  material.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, uniforms)
+    shader.vertexShader = vertex.reduce(
+      (source, [a, c]) => patch(source, a, c),
+      shader.vertexShader,
+    )
+    shader.fragmentShader = fragment.reduce(
+      (source, [a, c]) => patch(source, a, c),
+      shader.fragmentShader,
+    )
+  }
+  return material
 }

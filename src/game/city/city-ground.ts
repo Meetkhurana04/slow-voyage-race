@@ -1,25 +1,12 @@
 import * as THREE from 'three'
 import { roadLevel, roadPoint, roadways } from '../road'
 import { type CityTrack, cityRoad } from './city'
-import { cityNoise, patch } from './city-noise'
+import { cityBump, cityNoise, decorate, hash } from './city-noise'
 
 const tints = { dust: '#6f6a61', paver: '#a39686', concrete: '#a9a59c', asphalt: '#38383b' }
 type GroundKind = keyof typeof tints
 
-const random = (n: number) => {
-  const x = Math.sin(n * 127.1 + 311.7) * 43758.5453
-  return x - Math.floor(x)
-}
 const cell = (id: string, offset: number) => `cityHash(mod(${id}, 251.0) + ${offset.toFixed(2)})`
-
-const bump = `{
-vec3 cityDx = dFdx(-vViewPosition);
-vec3 cityDy = dFdy(-vViewPosition);
-vec3 cityR1 = cross(cityDy, normal);
-vec3 cityR2 = cross(normal, cityDx);
-float cityDet = dot(cityDx, cityR1) * faceDirection;
-normal = normalize(abs(cityDet) * normal - sign(cityDet) * (dFdx(cityHeight) * cityR1 + dFdy(cityHeight) * cityR2));
-}`
 
 const surfaces: Record<GroundKind, string> = {
   dust: `
@@ -71,42 +58,39 @@ cityRough = mix(1.0, 0.35, asphOil) * mix(1.0, 0.9, asphRepair);
 cityAo = 0.9 + 0.1 * asphGrain;`,
 }
 
-function decorate(
+function surface(
   material: THREE.MeshStandardMaterial,
   key: string,
   fragment: [string, string][],
   attribute?: [string, string],
 ) {
   const [type, name] = attribute ?? []
-  const varying = type ? `\nvarying ${type} vCity_${name};` : ''
-  material.customProgramCacheKey = () => key
-  material.onBeforeCompile = (shader) => {
-    shader.vertexShader = patch(
-      patch(
-        shader.vertexShader,
+  const varying = type ? `\nvarying ${type} vCity_${name};\nattribute ${type} ${name};` : ''
+  return decorate(
+    material,
+    key,
+    [
+      ['#include <common>', `varying vec3 vCityWorld;${varying}`],
+      [
+        '#include <begin_vertex>',
+        `vCityWorld = transformed;${type ? `\nvCity_${name} = ${name};` : ''}`,
+      ],
+    ],
+    [
+      [
         '#include <common>',
-        `varying vec3 vCityWorld;${varying}${type ? `\nattribute ${type} ${name};` : ''}`,
-      ),
-      '#include <begin_vertex>',
-      `vCityWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;${type ? `\nvCity_${name} = ${name};` : ''}`,
-    )
-    shader.fragmentShader = fragment.reduce(
-      (source, [anchor, code]) => patch(source, anchor, code),
-      patch(
-        shader.fragmentShader,
-        '#include <common>',
-        `varying vec3 vCityWorld;${varying}\n${cityNoise}`,
-      ),
-    )
-  }
-  return material
+        `varying vec3 vCityWorld;${type ? `\nvarying ${type} vCity_${name};` : ''}\n${cityNoise}`,
+      ],
+      ...fragment,
+    ],
+  )
 }
 
 export function groundMaterial(
   kind: GroundKind,
   options: THREE.MeshStandardMaterialParameters = {},
 ) {
-  return decorate(
+  return surface(
     new THREE.MeshStandardMaterial({ color: tints[kind], roughness: 0.95, ...options }),
     `city-ground-${kind}`,
     [
@@ -129,7 +113,7 @@ cityRough *= mix(1.0, 0.3, cityWet);`,
         '#include <roughnessmap_fragment>',
         'roughnessFactor = clamp(roughnessFactor * cityRough, 0.04, 1.0);',
       ],
-      ['#include <normal_fragment_maps>', bump],
+      ['#include <normal_fragment_maps>', cityBump],
       [
         '#include <aomap_fragment>',
         'reflectedLight.indirectDiffuse *= cityAo;\nreflectedLight.indirectSpecular *= cityAo;',
@@ -179,7 +163,7 @@ const overlay = {
   polygonOffsetUnits: -4,
 }
 
-export function tyreMarks(track: CityTrack, _base: number) {
+export function tyreMarks(track: CityTrack) {
   const road = cityRoad(track)
   const end = track.first + track.x.length - 1
   const out = sheet()
@@ -206,7 +190,7 @@ export function tyreMarks(track: CityTrack, _base: number) {
   for (const [k, apex] of bends.entries()) {
     const turn = Math.sign(curve(apex))
     for (let car = 0; car < 3; car++) {
-      const r = (m: number) => random(k * 31 + car * 7 + m)
+      const r = (m: number) => hash(k * 31 + car * 7 + m)
       if (car === 2 && r(0) < 0.5) continue
       const length = 25 + r(1) * 30
       const start = (r(2) - 0.5) * 11
@@ -214,13 +198,13 @@ export function tyreMarks(track: CityTrack, _base: number) {
     }
   }
   for (let k = 0; k < 4; k++) {
-    const r = (m: number) => random(100 + k * 13 + m)
+    const r = (m: number) => hash(100 + k * 13 + m)
     const length = 80 + r(1) * 70
     const start = (r(2) - 0.5) * 12
     const from = track.first + 20 + r(3) * (end - track.first - 40 - length)
     strip(from, length, (t) => start + 0.4 * Math.sin(t * 9 + r(4) * 6), 0.45)
   }
-  const material = decorate(
+  const material = surface(
     new THREE.MeshStandardMaterial({
       color: '#141414',
       roughness: 0.95,
@@ -241,7 +225,7 @@ float cityHeight = -0.002 * markRubber * (0.6 + 0.4 * sin(vCity_mark.x * 14.0));
         '#include <roughnessmap_fragment>',
         'roughnessFactor = mix(roughnessFactor, 0.55, markRubber);',
       ],
-      ['#include <normal_fragment_maps>', bump],
+      ['#include <normal_fragment_maps>', cityBump],
     ],
     ['vec3', 'mark'],
   )
@@ -309,7 +293,7 @@ export function puddles(track: CityTrack, base: number) {
   const { halfWidth } = roadways.race
   const out = sheet()
   for (let k = 0; k < 14; k++) {
-    const r = (m: number) => random(500 + k * 17 + m)
+    const r = (m: number) => hash(500 + k * 17 + m)
     const s = track.first + 30 + r(0) * (track.x.length - 60)
     const spot = k % 4
     const across = spot < 2 ? 0.7 + r(1) * 0.6 : 1.5 + r(1) * 2
@@ -330,7 +314,7 @@ export function puddles(track: CityTrack, base: number) {
       return [point.x, y, point.s, u, v]
     })
   }
-  const material = decorate(
+  const material = surface(
     new THREE.MeshStandardMaterial({ color: '#26282a', roughness: 0.05, metalness: 0, ...overlay }),
     'city-puddles',
     [
@@ -342,7 +326,7 @@ diffuseColor.a *= max(pudCore * 0.92, (1.0 - smoothstep(0.9, 1.25, pudShape)) * 
 float cityHeight = 0.0004 * cityNoise(mod(vCityWorld.xz, 7.68) * 6.0) * pudCore;`,
       ],
       ['#include <roughnessmap_fragment>', 'roughnessFactor = mix(0.85, 0.03, pudCore);'],
-      ['#include <normal_fragment_maps>', bump],
+      ['#include <normal_fragment_maps>', cityBump],
     ],
     ['vec2', 'puddle'],
   )

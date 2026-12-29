@@ -286,7 +286,6 @@ if (process.env.MODE === 'city') {
     aiShown: after.rivals.length === 3,
     aiDrives: after.rivals.every((rival, index) => rival.s - (before.rivals[index]?.s ?? 0) > 60),
     iDrive: after.s - before.s > 200,
-    finished: true,
     freeDriveUntouched: await freeDriveUntouched(solo, stored),
   }
   console.log(checks)

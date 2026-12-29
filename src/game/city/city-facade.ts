@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { cityNoise, patch } from './city-noise'
+import { cityBump, cityNoise, decorate } from './city-noise'
 
 const surface = /* glsl */ `
 float wall = step(0.0, vFacade.x);
@@ -45,64 +45,39 @@ float eave = mix(0.7, 1.0, smoothstep(0.0, 0.6, vTop - fuv.y));
 cityAo = mix(0.8 + 0.2 * patchy, ground * inset * eave, wall);
 `
 
-const bump = /* glsl */ `
-vec3 cityDx = dFdx(-vViewPosition);
-vec3 cityDy = dFdy(-vViewPosition);
-vec3 cityR1 = cross(cityDy, normal);
-vec3 cityR2 = cross(normal, cityDx);
-float cityDet = dot(cityDx, cityR1) * faceDirection;
-vec3 cityGrad = sign(cityDet) * (dFdx(cityHeight) * cityR1 + dFdy(cityHeight) * cityR2);
-normal = normalize(abs(cityDet) * normal - cityGrad);
-`
-
 export function facadeMaterial(night: { value: number }) {
-  const material = new THREE.MeshStandardMaterial({
-    vertexColors: true,
-    roughness: 0.85,
-    metalness: 0.05,
-  })
-  material.onBeforeCompile = (shader) => {
-    shader.uniforms.night = night
-    const varyings = 'varying vec3 vFacade;\nvarying vec3 vCityWorld;\nflat varying float vTop;'
-    let vertex = patch(
-      shader.vertexShader,
-      '#include <common>',
-      `attribute vec3 facade;\n${varyings}`,
-    )
-    vertex = patch(
-      vertex,
-      '#include <begin_vertex>',
-      'vFacade = facade;\nvTop = facade.y;\nvCityWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;',
-    )
-    shader.vertexShader = vertex
-    let fragment = patch(
-      shader.fragmentShader,
-      '#include <common>',
-      `${varyings}\nuniform float night;\n${cityNoise}\nfloat windowMask;\nfloat windowLit;\nfloat cityWet;\nfloat cityFrame;\nfloat cityHeight;\nfloat cityAo;`,
-    )
-    fragment = patch(fragment, '#include <color_fragment>', surface)
-    fragment = patch(
-      fragment,
-      '#include <roughnessmap_fragment>',
-      'roughnessFactor = mix(0.86 + 0.09 * grain, 0.5, cityFrame) - 0.3 * cityWet;\nroughnessFactor = mix(roughnessFactor, mix(0.2, 0.1, glass), windowMask);',
-    )
-    fragment = patch(
-      fragment,
-      '#include <metalnessmap_fragment>',
-      'metalnessFactor = mix(metalnessFactor, 0.6, cityFrame);',
-    )
-    fragment = patch(fragment, '#include <normal_fragment_maps>', bump)
-    fragment = patch(
-      fragment,
-      '#include <emissivemap_fragment>',
-      'totalEmissiveRadiance += windowLit * night * vec3(1.0, 0.78, 0.45) * 1.4;',
-    )
-    fragment = patch(
-      fragment,
-      '#include <aomap_fragment>',
-      'reflectedLight.indirectDiffuse *= cityAo;\nreflectedLight.indirectSpecular *= cityAo;\nreflectedLight.directDiffuse *= mix(1.0, cityAo, 0.35);',
-    )
-    shader.fragmentShader = fragment
-  }
-  return material
+  const varyings = 'varying vec3 vFacade;\nvarying vec3 vCityWorld;\nflat varying float vTop;'
+  return decorate(
+    new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, metalness: 0.05 }),
+    'city-facade',
+    [
+      ['#include <common>', `attribute vec3 facade;\n${varyings}`],
+      ['#include <begin_vertex>', 'vFacade = facade;\nvTop = facade.y;\nvCityWorld = transformed;'],
+    ],
+    [
+      [
+        '#include <common>',
+        `${varyings}\nuniform float night;\n${cityNoise}\nfloat windowMask;\nfloat windowLit;\nfloat cityWet;\nfloat cityFrame;\nfloat cityHeight;\nfloat cityAo;`,
+      ],
+      ['#include <color_fragment>', surface],
+      [
+        '#include <roughnessmap_fragment>',
+        'roughnessFactor = mix(0.86 + 0.09 * grain, 0.5, cityFrame) - 0.3 * cityWet;\nroughnessFactor = mix(roughnessFactor, mix(0.2, 0.1, glass), windowMask);',
+      ],
+      [
+        '#include <metalnessmap_fragment>',
+        'metalnessFactor = mix(metalnessFactor, 0.6, cityFrame);',
+      ],
+      ['#include <normal_fragment_maps>', cityBump],
+      [
+        '#include <emissivemap_fragment>',
+        'totalEmissiveRadiance += windowLit * night * vec3(1.0, 0.78, 0.45) * 1.4;',
+      ],
+      [
+        '#include <aomap_fragment>',
+        'reflectedLight.indirectDiffuse *= cityAo;\nreflectedLight.indirectSpecular *= cityAo;\nreflectedLight.directDiffuse *= mix(1.0, cityAo, 0.35);',
+      ],
+    ],
+    { night },
+  )
 }

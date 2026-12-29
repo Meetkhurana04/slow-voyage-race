@@ -72,7 +72,7 @@ export function RaceMode({
           </>
         )}
         <a href="/">Free drive</a>
-        {race.start?.city && <small className="race-credit">© OpenStreetMap contributors</small>}
+        {race.inCity && <small className="race-credit">© OpenStreetMap contributors</small>}
       </nav>
       <RacePanel
         race={race}
